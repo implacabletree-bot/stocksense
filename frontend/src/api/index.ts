@@ -6,8 +6,7 @@ import type {
 
 const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8000/api';
 
-// Fallback demo data so Vercel deployment is NEVER empty even if backend is offline
-const DEMO_PRODUCTS: ProductForecastSummary[] = [
+const INITIAL_DEMO_PRODUCTS: ProductForecastSummary[] = [
   {
     product: "Fresh Milk 1L",
     current_stock: 180.0,
@@ -220,6 +219,23 @@ const DEMO_PRODUCTS: ProductForecastSummary[] = [
   }
 ];
 
+function getDemoProducts(): ProductForecastSummary[] {
+  try {
+    const saved = localStorage.getItem('stocksense_demo_products');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (e) {}
+  return INITIAL_DEMO_PRODUCTS;
+}
+
+function saveDemoProducts(products: ProductForecastSummary[]) {
+  try {
+    localStorage.setItem('stocksense_demo_products', JSON.stringify(products));
+  } catch (e) {}
+}
+
 export async function fetchAllForecasts(): Promise<ProductForecastSummary[]> {
   try {
     const res = await fetch(`${API_BASE}/forecast`, {
@@ -228,10 +244,9 @@ export async function fetchAllForecasts(): Promise<ProductForecastSummary[]> {
     if (!res.ok) throw new Error('Backend offline');
     const data = await res.json();
     if (Array.isArray(data) && data.length > 0) return data;
-    return DEMO_PRODUCTS;
+    return getDemoProducts();
   } catch (err) {
-    console.warn("Using fallback demo dataset for Vercel deployment preview.");
-    return DEMO_PRODUCTS;
+    return getDemoProducts();
   }
 }
 
@@ -244,7 +259,8 @@ export async function fetchProductDetail(product: string): Promise<ProductDetail
     if (!res.ok) throw new Error('Backend offline');
     return await res.json();
   } catch (err) {
-    const matched = DEMO_PRODUCTS.find(p => p.product === product) || DEMO_PRODUCTS[0];
+    const list = getDemoProducts();
+    const matched = list.find(p => p.product === product) || list[0];
     
     const chart_data = [];
     const base_sales = matched.avg_daily_forecast;
@@ -317,7 +333,8 @@ export async function updateProductStock(product: string, current_stock: number)
     if (!res.ok) throw new Error('Failed to update stock');
     return res.json();
   } catch (err) {
-    const item = DEMO_PRODUCTS.find(p => p.product === product);
+    const list = getDemoProducts();
+    const item = list.find(p => p.product === product);
     if (item) {
       item.current_stock = current_stock;
       item.days_of_stock_left = Math.round((current_stock / item.avg_daily_forecast) * 10) / 10;
@@ -325,6 +342,7 @@ export async function updateProductStock(product: string, current_stock: number)
       else if (item.days_of_stock_left < 7) item.risk_level = "MEDIUM";
       else item.risk_level = "LOW";
       item.recommended_reorder_qty = Math.max(0, Math.ceil(item.total_forecast_7d + item.safety_stock - current_stock));
+      saveDemoProducts(list);
     }
     return { message: "Updated stock (demo mode)", product, current_stock };
   }

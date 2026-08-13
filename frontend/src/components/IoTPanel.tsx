@@ -18,7 +18,7 @@ interface IoTPanelProps {
 
 const BACKEND_BASE = (import.meta.env.VITE_API_BASE || 'http://localhost:8000/api').replace(/\/api$/, '');
 
-const DEMO_IOT_DEVICES: IoTDevice[] = [
+const INITIAL_IOT_DEVICES: IoTDevice[] = [
   {
     device_id: "SHELF-ESP32-MILK-01",
     product: "Fresh Milk 1L",
@@ -75,8 +75,25 @@ const DEMO_IOT_DEVICES: IoTDevice[] = [
   }
 ];
 
+function getDemoDevices(): IoTDevice[] {
+  try {
+    const saved = localStorage.getItem('stocksense_demo_iot_devices');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (e) {}
+  return INITIAL_IOT_DEVICES;
+}
+
+function saveDemoDevices(devs: IoTDevice[]) {
+  try {
+    localStorage.setItem('stocksense_demo_iot_devices', JSON.stringify(devs));
+  } catch (e) {}
+}
+
 export const IoTPanel: React.FC<IoTPanelProps> = ({ onTelemetryUpdated }) => {
-  const [devices, setDevices] = useState<IoTDevice[]>(DEMO_IOT_DEVICES);
+  const [devices, setDevices] = useState<IoTDevice[]>(getDemoDevices);
   const [simulating, setSimulating] = useState<boolean>(false);
   const [lastEvent, setLastEvent] = useState<string | null>(null);
 
@@ -106,41 +123,48 @@ export const IoTPanel: React.FC<IoTPanelProps> = ({ onTelemetryUpdated }) => {
   const handleSimulatePick = async (product: string, itemsTaken: number) => {
     setSimulating(true);
     try {
-      // Find current device stock
+      // Find target device
       const targetDev = devices.find(d => d.product === product) || devices[0];
       const newStock = Math.max(0, targetDev.calculated_stock - itemsTaken);
 
-      // 1. Send to backend API if connected
-      const res = await fetch(`${BACKEND_BASE}/api/iot/simulate?product=${encodeURIComponent(product)}&items_taken=${itemsTaken}`, {
-        method: 'POST',
-        headers: { 'bypass-tunnel-reminder': 'true' }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setLastEvent(`Picked -${itemsTaken} units of ${product}. New stock: ${data.new_stock}`);
-        await fetchDevices();
-        await onTelemetryUpdated();
-        return;
-      }
+      // 1. Try sending to backend if online
+      try {
+        const res = await fetch(`${BACKEND_BASE}/api/iot/simulate?product=${encodeURIComponent(product)}&items_taken=${itemsTaken}`, {
+          method: 'POST',
+          headers: { 'bypass-tunnel-reminder': 'true' }
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setLastEvent(`Picked -${itemsTaken} units of ${product}. New stock: ${data.new_stock}`);
+          await fetchDevices();
+          await onTelemetryUpdated();
+          setSimulating(false);
+          return;
+        }
+      } catch (e) {}
 
-      // 2. Fallback update for Vercel preview mode
+      // 2. Persist local update to demo state and localStorage
       await updateProductStock(product, newStock);
-      setDevices(prev => prev.map(d => {
+      
+      const updatedDevices = devices.map(d => {
         if (d.product === product) {
           return {
             ...d,
             calculated_stock: newStock,
             weight_grams: newStock * d.unit_weight_grams,
-            last_updated_at: "Just now (Telemetry)"
+            last_updated_at: "Telemetry Sync (Just now)"
           };
         }
         return d;
-      }));
+      });
 
-      setLastEvent(`Picked -${itemsTaken} units of ${product}. Sensor weight updated to ${newStock * targetDev.unit_weight_grams}g!`);
+      setDevices(updatedDevices);
+      saveDemoDevices(updatedDevices);
+
+      setLastEvent(`Picked -${itemsTaken} units of ${product}. Sensor weight updated to ${newStock * targetDev.unit_weight_grams}g (${newStock} units remaining)`);
       await onTelemetryUpdated();
     } catch (err) {
-      console.warn("Simulate pick error", err);
+      console.error("Simulate pick error", err);
     } finally {
       setSimulating(false);
     }
@@ -178,9 +202,9 @@ export const IoTPanel: React.FC<IoTPanelProps> = ({ onTelemetryUpdated }) => {
       </div>
 
       {lastEvent && (
-        <div className="p-2.5 bg-sky-500/10 border border-sky-500/20 text-sky-300 text-xs rounded-lg flex items-center justify-between animate-fade-in">
+        <div className="p-2.5 bg-sky-500/10 border border-sky-500/20 text-sky-300 text-xs rounded-lg flex items-center justify-between animate-fade-in font-mono">
           <span>⚡ Live Telemetry Event: {lastEvent}</span>
-          <span className="text-[10px] text-slate-400 font-mono">Real-time Stock Updated</span>
+          <span className="text-[10px] text-emerald-400 font-bold">Stock Updated</span>
         </div>
       )}
 
