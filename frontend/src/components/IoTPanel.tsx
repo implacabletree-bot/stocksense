@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Cpu, Wifi, Battery, Zap } from 'lucide-react';
+import { updateProductStock } from '../api';
 
 interface IoTDevice {
   device_id: string;
@@ -105,6 +106,11 @@ export const IoTPanel: React.FC<IoTPanelProps> = ({ onTelemetryUpdated }) => {
   const handleSimulatePick = async (product: string, itemsTaken: number) => {
     setSimulating(true);
     try {
+      // Find current device stock
+      const targetDev = devices.find(d => d.product === product) || devices[0];
+      const newStock = Math.max(0, targetDev.calculated_stock - itemsTaken);
+
+      // 1. Send to backend API if connected
       const res = await fetch(`${BACKEND_BASE}/api/iot/simulate?product=${encodeURIComponent(product)}&items_taken=${itemsTaken}`, {
         method: 'POST',
         headers: { 'bypass-tunnel-reminder': 'true' }
@@ -113,16 +119,14 @@ export const IoTPanel: React.FC<IoTPanelProps> = ({ onTelemetryUpdated }) => {
         const data = await res.json();
         setLastEvent(`Picked -${itemsTaken} units of ${product}. New stock: ${data.new_stock}`);
         await fetchDevices();
-        onTelemetryUpdated();
+        await onTelemetryUpdated();
         return;
       }
-    } catch (err) {
-      console.warn("Backend offline, executing demo telemetry simulation locally.");
-    } finally {
-      // Demo simulation fallback
+
+      // 2. Fallback update for Vercel preview mode
+      await updateProductStock(product, newStock);
       setDevices(prev => prev.map(d => {
         if (d.product === product) {
-          const newStock = Math.max(0, d.calculated_stock - itemsTaken);
           return {
             ...d,
             calculated_stock: newStock,
@@ -132,8 +136,12 @@ export const IoTPanel: React.FC<IoTPanelProps> = ({ onTelemetryUpdated }) => {
         }
         return d;
       }));
-      setLastEvent(`Picked -${itemsTaken} units of ${product}. Real-time IoT weight sensor updated!`);
-      onTelemetryUpdated();
+
+      setLastEvent(`Picked -${itemsTaken} units of ${product}. Sensor weight updated to ${newStock * targetDev.unit_weight_grams}g!`);
+      await onTelemetryUpdated();
+    } catch (err) {
+      console.warn("Simulate pick error", err);
+    } finally {
       setSimulating(false);
     }
   };
@@ -162,10 +170,10 @@ export const IoTPanel: React.FC<IoTPanelProps> = ({ onTelemetryUpdated }) => {
         <button
           onClick={() => handleSimulatePick("Fresh Milk 1L", 5)}
           disabled={simulating}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold shadow-md transition disabled:opacity-50 self-start sm:self-auto cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold shadow-lg shadow-sky-900/30 transition disabled:opacity-50 self-start sm:self-auto cursor-pointer"
         >
           <Zap className={`w-3.5 h-3.5 ${simulating ? 'animate-bounce' : ''}`} />
-          <span>{simulating ? 'Simulating...' : 'Simulate Customer Item Pick (-5 Milk)'}</span>
+          <span>{simulating ? 'Processing Telemetry...' : 'Simulate Customer Item Pick (-5 Milk)'}</span>
         </button>
       </div>
 
